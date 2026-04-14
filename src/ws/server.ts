@@ -114,6 +114,15 @@ export class WsServer {
       } else if (data['__type'] === 'read_receipt') {
         opcode = Opcode.READ_RECEIPT;
         delete data['__type'];
+      } else if (data['__type'] === 'typing') {
+        opcode = Opcode.TYPING_NOTIFY;
+        delete data['__type'];
+      } else if (data['__type'] === 'presence_update') {
+        opcode = Opcode.PRESENCE_UPDATE;
+        delete data['__type'];
+      } else if (data['__type'] === 'history_cleared') {
+        opcode = Opcode.HISTORY_CLEARED;
+        delete data['__type'];
       }
 
       const buf = encodePacket(opcode, 0n, data);

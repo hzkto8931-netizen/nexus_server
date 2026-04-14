@@ -9,7 +9,8 @@ import { handleGetProfile, handleUpdateProfile } from '../handlers/profile.js';
 import { handleLogout } from '../handlers/logout.js';
 import { handleGroupInvite, handleInviteResponse } from '../handlers/invite.js';
 import { handleEditMessage, handleDeleteMessage, handleMarkRead } from '../handlers/message_edit.js';
-import { handleGetPresence, setUserOnline, clearUserOnline, refreshUserOnline } from '../handlers/presence.js';
+import { handleClearHistory, handleClearHistoryForAll } from '../handlers/clear_history.js';
+import { handleGetPresence, handleTyping, setUserOnline, clearUserOnline, refreshUserOnline, broadcastUserOnline } from '../handlers/presence.js';
 import type { WsServer } from './server.js';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -57,14 +58,21 @@ export class Conn {
 
     // Check opcode is known
     if (!isKnownOpcode(packet.opcode)) {
+      console.warn(`[conn] Unknown opcode 0x${packet.opcode.toString(16)} from ${this.ip} user=${this.userId}`);
       this.sendError('Unknown opcode');
       this.close();
       return;
     }
 
+    // Log every incoming packet except PING (too noisy)
+    if (packet.opcode !== Opcode.PING) {
+      console.log(`[conn] >> opcode=0x${packet.opcode.toString(16)} seq=${packet.seq} user=${this.userId ?? 'anon'} ip=${this.ip} bytes=${raw.length}`);
+    }
+
     // State machine: only HANDSHAKE and PING allowed in CONNECTED state
     if (this.state === 'CONNECTED') {
       if (packet.opcode !== Opcode.HANDSHAKE && packet.opcode !== Opcode.PING) {
+        console.warn(`[conn] Packet before handshake: opcode=0x${packet.opcode.toString(16)} ip=${this.ip}`);
         this.sendError('Must handshake first');
         this.close();
         return;
@@ -75,6 +83,7 @@ export class Conn {
     if (packet.seq > 0n) {
       const lastSeq = await getLastSeq(this.sessionId);
       if (packet.seq <= lastSeq) {
+        console.warn(`[conn] Invalid seq ${packet.seq} <= lastSeq ${lastSeq} user=${this.userId} ip=${this.ip}`);
         this.sendError('Invalid sequence number');
         this.close();
         return;
@@ -87,6 +96,7 @@ export class Conn {
       const payloadSize = raw.length;
       const allowed = await checkUserRateLimit(this.userId, payloadSize);
       if (!allowed) {
+        console.warn(`[conn] Rate limit exceeded user=${this.userId} ip=${this.ip} bytes=${payloadSize}`);
         this.sendError('Rate limit exceeded');
         this.close();
         return;
@@ -155,12 +165,24 @@ export class Conn {
         await handleDeleteMessage(this, payload);
         break;
 
+      case Opcode.CLEAR_HISTORY:
+        await handleClearHistory(this, payload);
+        break;
+
+      case Opcode.CLEAR_HISTORY_FOR_ALL:
+        await handleClearHistoryForAll(this, payload);
+        break;
+
       case Opcode.READ_RECEIPT:
         await handleMarkRead(this, payload);
         break;
 
       case Opcode.GET_PRESENCE:
         await handleGetPresence(this, payload);
+        break;
+
+      case Opcode.TYPING:
+        await handleTyping(this, payload);
         break;
 
       default:
@@ -170,12 +192,19 @@ export class Conn {
   }
 
   public send(opcode: Opcode, payload: unknown): void {
-    if (this.ws.readyState !== this.ws.OPEN) return;
+    if (this.ws.readyState !== this.ws.OPEN) {
+      console.warn(`[conn] send() skipped — ws not open opcode=0x${opcode.toString(16)} user=${this.userId}`);
+      return;
+    }
+    if (opcode !== Opcode.PONG) {
+      console.log(`[conn] << opcode=0x${opcode.toString(16)} user=${this.userId ?? 'anon'}`);
+    }
     const buf = encodePacket(opcode, this.seq, payload);
     this.ws.send(buf);
   }
 
   public sendError(message: string): void {
+    console.error(`[conn] sendError: "${message}" user=${this.userId ?? 'anon'} ip=${this.ip}`);
     this.send(Opcode.ERROR, { error: message });
   }
 

@@ -7,6 +7,7 @@ export async function handleGetChats(
   _payload: unknown
 ): Promise<void> {
   const userId = conn.userId!;
+  console.log(`[chats] GET_CHATS user=${userId}`);
 
   const result = await pool.query(
     `SELECT
@@ -49,7 +50,9 @@ export async function handleGetChats(
        LIMIT 1
      ) other_user ON c.type = 'personal'
      WHERE cm.user_id = $1
-     ORDER BY COALESCE(m.created_at, c.created_at) DESC`,
+     ORDER BY
+       CASE WHEN c.type = 'saved' THEN 0 ELSE 1 END ASC,
+       COALESCE(m.created_at, c.created_at) DESC`,
     [userId]
   );
 
@@ -87,6 +90,7 @@ export async function handleGetChats(
     };
   });
 
+  console.log(`[chats] CHATS_LIST user=${userId} count=${chats.length} unread_total=${chats.reduce((s, c) => s + c.unread_count, 0)}`);
   conn.send(Opcode.CHATS_LIST, { chats });
 }
 
@@ -97,7 +101,9 @@ export async function handleGetHistory(
   const data = payload as {
     chat_id?: string;
     before_seq?: number;
+    after_seq?: number;
     limit?: number;
+    direction?: 'older' | 'newer';
   };
 
   if (!data.chat_id) {
@@ -106,6 +112,7 @@ export async function handleGetHistory(
   }
 
   const userId = conn.userId!;
+  console.log(`[chats] GET_HISTORY user=${userId} chat=${data.chat_id} before_seq=${data.before_seq ?? 'none'} limit=${data.limit ?? 50}`);
 
   // Validate membership
   const memberCheck = await pool.query(
@@ -119,10 +126,18 @@ export async function handleGetHistory(
   }
 
   const limit = Math.min(data.limit ?? 50, 100);
-  const beforeSeq = data.before_seq ?? Number.MAX_SAFE_INTEGER;
+  const direction = data.direction ?? (data.after_seq ? 'newer' : 'older');
+  
+  // For 'older', we fetch messages before before_seq (defaults to MAX_SAFE_INTEGER).
+  // For 'newer', we fetch messages after after_seq (defaults to 0).
+  const refSeq = direction === 'older'
+    ? (data.before_seq ?? Number.MAX_SAFE_INTEGER)
+    : (data.after_seq ?? 0);
 
-  // Отмечаем все сообщения как прочитанные (обновляем last_read_seq)
-  if (!data.before_seq) {
+  // Отмечаем все сообщения как прочитанные (обновляем last_read_seq),
+  // но только при первичной загрузке (нет ни before_seq, ни after_seq)
+  if (!data.before_seq && !data.after_seq) {
+    console.log(`[chats] marking read: chat=${data.chat_id} user=${userId}`);
     await pool.query(
       `UPDATE chat_members
        SET last_read_seq = COALESCE((SELECT MAX(seq) FROM messages WHERE chat_id = $1), 0)
@@ -130,6 +145,9 @@ export async function handleGetHistory(
       [data.chat_id, userId]
     );
   }
+
+  const operator = direction === 'older' ? '<' : '>';
+  const order = direction === 'older' ? 'DESC' : 'ASC';
 
   const result = await pool.query(
     `SELECT m.id, m.chat_id, m.from_id, m.text, m.media_url, m.created_at, m.seq,
@@ -143,10 +161,10 @@ export async function handleGetHistory(
      JOIN users u ON u.id = m.from_id
      LEFT JOIN messages rm ON rm.id = m.reply_to_id
      LEFT JOIN users    ru ON ru.id = rm.from_id
-     WHERE m.chat_id = $1 AND m.seq < $2
-     ORDER BY m.seq DESC
+     WHERE m.chat_id = $1 AND m.seq ${operator} $2
+     ORDER BY m.seq ${order}
      LIMIT $3`,
-    [data.chat_id, beforeSeq, limit]
+    [data.chat_id, refSeq, limit]
   );
 
   const messages = result.rows.map((row) => {
@@ -188,5 +206,6 @@ export async function handleGetHistory(
     };
   });
 
-  conn.send(Opcode.HISTORY, { chat_id: data.chat_id, messages });
+  console.log(`[chats] HISTORY chat=${data.chat_id} user=${userId} dir=${direction} returned=${messages.length} msgs`);
+  conn.send(Opcode.HISTORY, { chat_id: data.chat_id, direction, messages });
 }

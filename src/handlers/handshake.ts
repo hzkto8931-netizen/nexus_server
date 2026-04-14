@@ -2,7 +2,7 @@ import type { Conn } from '../ws/conn.js';
 import { Opcode } from '../protocol/opcodes.js';
 import { verifyAccessToken } from '../auth/jwt.js';
 import { storeSession } from '../redis.js';
-import { setUserOnline } from '../handlers/presence.js';
+import { setUserOnline, broadcastUserOnline } from '../handlers/presence.js';
 
 export async function handleHandshake(
   conn: Conn,
@@ -35,6 +35,9 @@ export async function handleHandshake(
 
     // Mark user as online in Redis
     setUserOnline(userId);
+
+    // Broadcast online status to all mutual chat members
+    broadcastUserOnline(userId);
 
     conn.send(Opcode.HANDSHAKE, { ok: true, user_id: userId });
   } catch (err) {

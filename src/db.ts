@@ -17,7 +17,7 @@ export async function runMigrations(): Promise<void> {
 
       CREATE TABLE IF NOT EXISTS chats (
         id         TEXT PRIMARY KEY,
-        type       TEXT NOT NULL CHECK (type IN ('personal', 'group')),
+        type       TEXT NOT NULL CHECK (type IN ('personal', 'group', 'saved')),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
@@ -79,6 +79,9 @@ export async function runMigrations(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash
         ON refresh_tokens (token_hash);
 
+      -- Saved messages chat (one per user)
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS saved_chat_id TEXT REFERENCES chats(id);
+
       ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_id TEXT REFERENCES messages(id);
 
       -- Edit / delete support
@@ -90,7 +93,39 @@ export async function runMigrations(): Promise<void> {
 
       -- Read receipts: timestamp for UI display
       ALTER TABLE chat_members ADD COLUMN IF NOT EXISTS last_read_at TIMESTAMPTZ;
+
+      -- Update chats type check constraint to include 'saved'
+      ALTER TABLE chats DROP CONSTRAINT IF EXISTS chats_type_check;
+      ALTER TABLE chats ADD CONSTRAINT chats_type_check
+        CHECK (type IN ('personal', 'group', 'saved'));
     `);
+
+    // Migrate existing users: create saved chat for those who don't have one
+    const usersWithoutSaved = await client.query(
+      `SELECT id FROM users WHERE saved_chat_id IS NULL`
+    );
+
+    if (usersWithoutSaved.rows.length > 0) {
+      console.log(`[db] creating saved chats for ${usersWithoutSaved.rows.length} existing user(s)...`);
+      const { uuidv7 } = await import('uuidv7');
+      for (const row of usersWithoutSaved.rows as { id: string }[]) {
+        const savedChatId = uuidv7();
+        await client.query(
+          `INSERT INTO chats (id, type, name) VALUES ($1, 'saved', 'Избранное')`,
+          [savedChatId]
+        );
+        await client.query(
+          `INSERT INTO chat_members (chat_id, user_id) VALUES ($1, $2)`,
+          [savedChatId, row.id]
+        );
+        await client.query(
+          `UPDATE users SET saved_chat_id = $1 WHERE id = $2`,
+          [savedChatId, row.id]
+        );
+      }
+      console.log('[db] saved chats migration complete');
+    }
+
     console.log('[db] migrations complete');
   } finally {
     client.release();

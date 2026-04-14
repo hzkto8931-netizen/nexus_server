@@ -17,7 +17,10 @@ export async function handleSendMessage(
   };
 
 
+  console.log(`[message] SEND from=${conn.userId} chat=${data.chat_id} tmp_id=${data.tmp_id} has_text=${!!data.text} has_media=${!!data.media_url} has_reply=${!!data.reply_to_id}`);
+
   if (!data.chat_id || !data.tmp_id || (!data.text && !data.media_url && !data.reply_to_id)) {
+    console.warn(`[message] Invalid payload from=${conn.userId}:`, JSON.stringify(data));
     conn.sendError('Invalid message payload');
     return;
   }
@@ -37,6 +40,7 @@ export async function handleSendMessage(
   );
 
   if (memberCheck.rows.length === 0) {
+    console.warn(`[message] user=${fromId} not a member of chat=${data.chat_id}`);
     conn.sendError('Not a member of this chat');
     return;
   }
@@ -74,6 +78,7 @@ export async function handleSendMessage(
     );
 
     await client.query('COMMIT');
+    console.log(`[message] SAVED msg_id=${msgId} seq=${nextSeq} chat=${data.chat_id} from=${fromId}`);
 
     // Fetch quoted message snippet if reply
     let replySnippet: { id: string; from_username: string; text: string | null; media_url: string | null } | null = null;
@@ -97,6 +102,7 @@ export async function handleSendMessage(
       text: data.text ?? null,
       media_url: data.media_url ?? null,
       created_at: now,
+      seq: nextSeq,
       tmp_id: data.tmp_id,
       reply_to: replySnippet,
     });
@@ -116,11 +122,14 @@ export async function handleSendMessage(
       text: data.text ?? null,
       media_url: data.media_url ?? null,
       created_at: now,
+      seq: nextSeq,
       reply_to: replySnippet,
     };
 
+    console.log(`[message] FANOUT msg_id=${msgId} to ${membersResult.rows.length} member(s)`);
     for (const row of membersResult.rows) {
       const memberId = (row as { user_id: string }).user_id;
+      console.log(`[message] -> publish user:${memberId}`);
       await redisPub.publish(
         `user:${memberId}`,
         JSON.stringify(incomingMsg)

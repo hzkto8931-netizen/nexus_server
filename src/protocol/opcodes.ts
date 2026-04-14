@@ -27,11 +27,17 @@ export enum Opcode {
   MESSAGE_EDITED   = 0x15,
   MESSAGE_DELETED  = 0x16,
 
-  EDIT_MESSAGE     = 0x17,
-  DELETE_MESSAGE   = 0x18,
+  EDIT_MESSAGE       = 0x17,
+  DELETE_MESSAGE     = 0x18,
+  CLEAR_HISTORY      = 0x19,
+  CLEAR_HISTORY_FOR_ALL = 0x1A,
+  HISTORY_CLEARED    = 0x1B,
 
   GET_PRESENCE     = 0x60,
   PRESENCE         = 0x61,
+  TYPING           = 0x62,
+  TYPING_NOTIFY    = 0x63,
+  PRESENCE_UPDATE  = 0x64,
 
   ERROR            = 0x40,
 }

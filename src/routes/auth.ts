@@ -52,17 +52,45 @@ authRouter.post('/register', async (req: Request, res: Response): Promise<void> 
   try {
     const passwordHash = await bcrypt.hash(password, 12);
     const id = uuidv7();
+    const savedChatId = uuidv7();
 
-    await pool.query(
-      `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)`,
-      [id, username, passwordHash]
-    );
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      await client.query(
+        `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)`,
+        [id, username, passwordHash]
+      );
+
+      // Create saved messages chat
+      await client.query(
+        `INSERT INTO chats (id, type, name) VALUES ($1, 'saved', 'Избранное')`,
+        [savedChatId]
+      );
+      await client.query(
+        `INSERT INTO chat_members (chat_id, user_id) VALUES ($1, $2)`,
+        [savedChatId, id]
+      );
+      await client.query(
+        `UPDATE users SET saved_chat_id = $1 WHERE id = $2`,
+        [savedChatId, id]
+      );
+
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
 
     const accessToken = generateAccessToken(id);
     const refreshToken = await generateRefreshToken(id);
 
     res.status(201).json({
       user_id: id,
+      saved_chat_id: savedChatId,
       access_token: accessToken,
       refresh_token: refreshToken,
     });

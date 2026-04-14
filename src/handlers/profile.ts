@@ -9,8 +9,10 @@ export async function handleGetProfile(
   const data = payload as { user_id?: string };
   const targetId = data.user_id ?? conn.userId!;
 
+  const isSelf = !data.user_id || data.user_id === conn.userId;
+
   const result = await pool.query(
-    `SELECT id, username, avatar_url, created_at
+    `SELECT id, username, avatar_url, created_at, saved_chat_id
      FROM users WHERE id = $1`,
     [targetId]
   );
@@ -25,6 +27,7 @@ export async function handleGetProfile(
     username: string;
     avatar_url: string | null;
     created_at: string;
+    saved_chat_id: string | null;
   };
 
   conn.send(Opcode.PROFILE, {
@@ -32,6 +35,8 @@ export async function handleGetProfile(
     username: row.username,
     avatar_url: row.avatar_url,
     created_at: row.created_at,
+    // Отдаём saved_chat_id только самому пользователю
+    ...(isSelf ? { saved_chat_id: row.saved_chat_id } : {}),
   });
 }
 

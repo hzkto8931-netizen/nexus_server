@@ -10,8 +10,10 @@ export async function handleEditMessage(
   payload: unknown
 ): Promise<void> {
   const data = payload as { msg_id?: string; text?: string };
+  console.log(`[edit] EDIT user=${conn.userId} msg_id=${data.msg_id}`);
 
   if (!data.msg_id || !data.text?.trim()) {
+    console.warn(`[edit] Invalid edit payload user=${conn.userId}:`, JSON.stringify(data));
     conn.sendError('Invalid edit payload');
     return;
   }
@@ -36,11 +38,13 @@ export async function handleEditMessage(
   };
 
   if (msg.from_id !== userId) {
+    console.warn(`[edit] user=${userId} tried to edit msg=${data.msg_id} owned by ${msg.from_id}`);
     conn.sendError('Cannot edit someone else\'s message');
     return;
   }
 
   if (msg.is_deleted) {
+    console.warn(`[edit] user=${userId} tried to edit deleted msg=${data.msg_id}`);
     conn.sendError('Cannot edit deleted message');
     return;
   }
@@ -60,6 +64,7 @@ export async function handleEditMessage(
     __type: 'message_edited',
   };
 
+  console.log(`[edit] EDITED msg_id=${data.msg_id} chat=${msg.chat_id}`);
   conn.send(Opcode.MESSAGE_EDITED, event);
 
   const membersResult = await pool.query(
@@ -69,6 +74,7 @@ export async function handleEditMessage(
 
   for (const row of membersResult.rows) {
     const memberId = (row as { user_id: string }).user_id;
+    console.log(`[edit] -> fanout edit to user:${memberId}`);
     await redisPub.publish(`user:${memberId}`, JSON.stringify(event));
   }
 }
@@ -80,8 +86,10 @@ export async function handleDeleteMessage(
   payload: unknown
 ): Promise<void> {
   const data = payload as { msg_id?: string };
+  console.log(`[delete] DELETE user=${conn.userId} msg_id=${data.msg_id}`);
 
   if (!data.msg_id) {
+    console.warn(`[delete] Missing msg_id from user=${conn.userId}`);
     conn.sendError('Missing msg_id');
     return;
   }
@@ -147,8 +155,10 @@ export async function handleMarkRead(
   payload: unknown
 ): Promise<void> {
   const data = payload as { chat_id?: string; last_seq?: number };
+  console.log(`[read] READ_RECEIPT user=${conn.userId} chat=${data.chat_id} last_seq=${data.last_seq}`);
 
   if (!data.chat_id || data.last_seq == null) {
+    console.warn(`[read] Missing fields user=${conn.userId}:`, JSON.stringify(data));
     conn.sendError('Missing chat_id or last_seq');
     return;
   }
